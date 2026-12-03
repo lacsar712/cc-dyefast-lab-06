@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 """染程只读联检（与 coldspan linkage / assay chain 语义正交）。"""
 from __future__ import annotations
-from typing import Any
+
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+import sqlite3
+
 from db import connect
 
 def _one(sql: str, args: tuple[Any, ...]) -> dict[str, Any] | None:
@@ -241,6 +246,33 @@ def recipe_gate_for_pad(lot_no: str) -> dict[str, Any]:
     if r.get("status") != "定方":
         return {"ok": False, "reason": "配方仍为试配"}
     return {"ok": True, "reason": "", "recipe_no": r.get("recipe_no")}
+
+
+@contextmanager
+def grade_judge_lock(lot_no: str) -> Iterator[sqlite3.Connection]:
+    """联读锁：同窗已判档禁止并写两份。
+
+    BEGIN IMMEDIATE 把两路并发抢判串行化；锁内联读 delta_grade，
+    同批已有已判档即拒。yield 出同一事务连接，判级写口必须在
+    锁内落行，出锁自动提交，异常自动回滚。
+    """
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        dup = conn.execute(
+            "SELECT grade_no FROM delta_grade WHERE lot_no=? AND status='已判' LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+        if dup:
+            conn.rollback()
+            raise ValueError(
+                f"同窗已判档禁止并写两份：{lot_no} 已有已判档 {dup['grade_no']}"
+            )
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def grade_gate_for_card(lot_no: str) -> dict[str, Any]:

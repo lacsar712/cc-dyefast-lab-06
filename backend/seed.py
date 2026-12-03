@@ -49,7 +49,7 @@ def seed_data() -> None:
         )
         conn.execute(
             "INSERT INTO wash_fast(test_no, lot_no, grade, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-            ("WS-02", "LOT-秋香03", 2.5, "未达标", "seed", "seed", ts, ts),
+            ("WS-02", "LOT-秋香03", 0.0, "未测", "seed", "seed", ts, ts),
         )
         conn.execute(
             "INSERT INTO rub_fast(test_no, lot_no, dry_grade, wet_grade, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",

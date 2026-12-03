@@ -19,6 +19,14 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+def _wash_gate_for_judge(lot_no: str) -> None:
+    """判级席只挡皂洗未测落已判（本切口不收其他工序）。"""
+    from services import wash_svc
+    lamp = wash_svc.grade_light(lot_no)
+    if not lamp.get("gradeable"):
+        raise ValueError(str(lamp.get("reason") or "皂洗牢度未测，禁止落已判"))
+
+
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", '待判')
@@ -44,13 +52,20 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     cols = ['grade_no', 'lot_no', 'de_cmc', 'rank', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO delta_grade (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
+    sql = "INSERT INTO delta_grade (" + ", ".join(cols) + ") VALUES (" + ph + ")"
+    if data["status"] == '已判':
+        # 已判写口：先过皂洗灯，再进 dye_gate 联读锁同窗落行。
+        from services import dye_gate
+        lot_no = str(data["lot_no"])
+        _wash_gate_for_judge(lot_no)
+        with dye_gate.grade_judge_lock(lot_no) as conn:
+            cur = conn.execute(sql, values)
+            item_id = int(cur.lastrowid)
+    else:
+        with connect() as conn:
+            cur = conn.execute(sql, values)
+            conn.commit()
+            item_id = int(cur.lastrowid)
     audit("delta_grade", item_id, "create", "色差判级写入", actor)
     item = get_item(item_id)
     if not item:
@@ -66,12 +81,23 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
-    with connect() as conn:
-        conn.execute(
-            "UPDATE delta_grade SET status=?, updated_at=? WHERE id=?",
-            (status, now_iso(), item_id),
-        )
-        conn.commit()
+    if status == '已判':
+        # 待判改已判同走写口两闸：皂洗灯 + 联读锁。
+        from services import dye_gate
+        lot_no = str(old.get("lot_no") or "")
+        _wash_gate_for_judge(lot_no)
+        with dye_gate.grade_judge_lock(lot_no) as conn:
+            conn.execute(
+                "UPDATE delta_grade SET status=?, updated_at=? WHERE id=?",
+                (status, now_iso(), item_id),
+            )
+    else:
+        with connect() as conn:
+            conn.execute(
+                "UPDATE delta_grade SET status=?, updated_at=? WHERE id=?",
+                (status, now_iso(), item_id),
+            )
+            conn.commit()
     audit("delta_grade", item_id, "status", transition_note("delta_grade", str(old.get("status")), status), actor)
     item = get_item(item_id)
     if not item:

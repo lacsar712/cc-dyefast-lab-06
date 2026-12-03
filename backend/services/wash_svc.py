@@ -76,6 +76,43 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     return item
 
 
+def grade_light(lot_no: str) -> dict[str, Any]:
+    """判级齐套灯 · 皂洗档：皂洗未测/栏空不得涂成可判。
+
+    判级席落已判前必须读此灯；本切口只把「未测 / 尚无皂洗」涂红，
+    其余工序（摩擦/日晒）不归本灯管。
+    """
+    with connect() as conn:
+        w = conn.execute(
+            "SELECT * FROM wash_fast WHERE lot_no=? ORDER BY id DESC LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+    if not w:
+        return {
+            "lot_no": lot_no,
+            "lamp": "红",
+            "gradeable": False,
+            "wash_status": "空白",
+            "reason": "皂洗栏仍空：尚无皂洗牢度，禁止落已判",
+        }
+    st = str(w["status"] or "")
+    if st == "未测":
+        return {
+            "lot_no": lot_no,
+            "lamp": "红",
+            "gradeable": False,
+            "wash_status": st,
+            "reason": "皂洗牢度未测，禁止落已判",
+        }
+    return {
+        "lot_no": lot_no,
+        "lamp": "绿",
+        "gradeable": True,
+        "wash_status": st,
+        "reason": "",
+    }
+
+
 def search_keyword(kw: str) -> list[dict[str, Any]]:
     kw = (kw or "").strip()
     rows = list_items(500)
